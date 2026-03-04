@@ -5,10 +5,10 @@ MemOS Web API - Multimodal Version with File Upload Support
 
 import os
 import uuid
-import shutil
 import asyncio
 import base64
 import requests
+import secrets
 from datetime import datetime
 from contextlib import asynccontextmanager
 from typing import List, Optional, Dict, Any
@@ -57,8 +57,32 @@ def _is_env_value_usable(value: Optional[str]) -> bool:
     return not any(token in lower for token in _ENV_PLACEHOLDER_PATTERNS)
 
 # 创建上传目录
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+ADMIN_REQUIRE_AUTH = _env_bool("ADMIN_REQUIRE_AUTH", True)
+ADMIN_API_TOKEN = (os.getenv("ADMIN_API_TOKEN", "") or "").strip()
+SHOW_INTERNAL_ERROR_DETAIL = _env_bool("DEBUG_ERROR_DETAIL", False)
+
+
+def _get_max_upload_bytes(default: int = 15 * 1024 * 1024) -> int:
+    raw = (os.getenv("MAX_UPLOAD_BYTES", "") or "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+        return value if value > 0 else default
+    except Exception:
+        return default
+
+
 UPLOAD_DIR = Path("uploads")
 UPLOAD_DIR.mkdir(exist_ok=True)
+MAX_UPLOAD_BYTES = _get_max_upload_bytes()
 
 # ============================================================================
 # Pydantic Models
@@ -157,16 +181,33 @@ app = FastAPI(
 )
 
 # Add CORS middleware
+_cors_env = os.getenv("CORS_ALLOW_ORIGINS", "*").strip()
+_cors_origins = [origin.strip() for origin in _cors_env.split(",") if origin.strip()] or ["*"]
+_cors_allow_credentials = "*" not in _cors_origins
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_cors_origins,
+    allow_credentials=_cors_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 # Mount uploads directory for serving files
 app.mount("/uploads", StaticFiles(directory="uploads"), name="uploads")
+
+
+@app.exception_handler(HTTPException)
+async def _http_exception_handler(_: Request, exc: HTTPException):
+    detail = exc.detail
+    if exc.status_code == 500 and not SHOW_INTERNAL_ERROR_DETAIL:
+        detail = "Internal server error."
+    return JSONResponse(status_code=exc.status_code, content={"detail": detail})
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(_: Request, exc: Exception):
+    detail = str(exc) if SHOW_INTERNAL_ERROR_DETAIL else "Internal server error."
+    return JSONResponse(status_code=500, content={"detail": detail})
 
 
 # ============================================================================
@@ -200,8 +241,22 @@ def save_upload_file(file: UploadFile) -> dict:
     new_filename = f"{file_id}{ext}"
     file_path = UPLOAD_DIR / new_filename
 
+    bytes_written = 0
+    chunk_size = 1024 * 1024
     with open(file_path, "wb") as f:
-        shutil.copyfileobj(file.file, f)
+        while True:
+            chunk = file.file.read(chunk_size)
+            if not chunk:
+                break
+            bytes_written += len(chunk)
+            if bytes_written > MAX_UPLOAD_BYTES:
+                f.close()
+                file_path.unlink(missing_ok=True)
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Uploaded file is too large. Max allowed is {MAX_UPLOAD_BYTES} bytes.",
+                )
+            f.write(chunk)
 
     mime_type = file.content_type or get_mime_type(file.filename or "")
     return {
@@ -407,7 +462,29 @@ def _resolve_canonical_user_id(user_id: str = "", session_id: str = "", default:
 
 
 def _get_admin_token(request: Request) -> str:
-    return (request.headers.get("X-Admin-Token") or "").strip()
+    header_token = (request.headers.get("X-Admin-Token") or "").strip()
+    if header_token:
+        return header_token
+    query_token = (request.query_params.get("token") or "").strip()
+    if query_token:
+        return query_token
+    cookie_token = (request.cookies.get("admin_token") or "").strip()
+    return cookie_token
+
+
+def _require_admin_access(request: Request) -> None:
+    if not ADMIN_REQUIRE_AUTH:
+        return
+    if not ADMIN_API_TOKEN:
+        raise HTTPException(
+            status_code=503,
+            detail="Admin auth is enabled but ADMIN_API_TOKEN is not configured.",
+        )
+    token = _get_admin_token(request)
+    if not token:
+        raise HTTPException(status_code=401, detail="Admin token required.")
+    if not secrets.compare_digest(token, ADMIN_API_TOKEN):
+        raise HTTPException(status_code=403, detail="Invalid admin token.")
 
 
 # ============================================================================
@@ -486,6 +563,8 @@ async def chat_with_files(
             attachments_processed=processed_attachments
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
         import traceback
         print(f"Error: {e}")
@@ -666,7 +745,7 @@ async def transcribe_audio(
                 detail=f"Unsupported audio type: {saved['mime_type']}",
             )
 
-        payload = transcribe_audio_payload(saved["absolute_path"])
+        payload = await asyncio.to_thread(transcribe_audio_payload, saved["absolute_path"])
         if not payload["ok"]:
             raise HTTPException(status_code=422, detail=payload["error"])
 
@@ -733,7 +812,7 @@ async def summarize_document(
         if not allowed_doc:
             raise HTTPException(status_code=400, detail=f"Unsupported document type: {mime_type}")
 
-        payload = summarize_document_payload(saved["absolute_path"], mime_type)
+        payload = await asyncio.to_thread(summarize_document_payload, saved["absolute_path"], mime_type)
         if not payload["ok"]:
             raise HTTPException(status_code=422, detail=payload["error"])
 
@@ -820,7 +899,7 @@ async def tts_endpoint(request: TTSRequest):
     """
     Synthesize speech from text for frontend replay.
     """
-    payload = _synthesize_tts_payload(request.text, request.emotion)
+    payload = await asyncio.to_thread(_synthesize_tts_payload, request.text, request.emotion)
     if not payload["ok"]:
         raise HTTPException(status_code=503, detail=payload["error"])
     return {
@@ -863,7 +942,7 @@ async def voice_turn(
             if not saved["mime_type"].startswith("audio/"):
                 raise HTTPException(status_code=400, detail=f"Unsupported audio type: {saved['mime_type']}")
 
-            transcribe_payload = transcribe_audio_payload(saved["absolute_path"])
+            transcribe_payload = await asyncio.to_thread(transcribe_audio_payload, saved["absolute_path"])
             if not transcribe_payload["ok"]:
                 raise HTTPException(status_code=422, detail=transcribe_payload["error"])
             transcript = (transcribe_payload.get("transcript") or "").strip()
@@ -874,7 +953,7 @@ async def voice_turn(
         if not transcript:
             raise HTTPException(status_code=400, detail="No usable audio/text input was provided.")
 
-        user_emotion_result = analyze_emotion(transcript)
+        user_emotion_result = await asyncio.to_thread(analyze_emotion, transcript)
         user_emotion = normalize_emotion(user_emotion_result.get("emotion", "calm"))
 
         chat_result = await chat(user_input=transcript, session_id=clean_session)
@@ -883,14 +962,15 @@ async def voice_turn(
         if not assistant_response:
             raise HTTPException(status_code=500, detail="Assistant returned empty response.")
 
-        assistant_emotion_result = analyze_emotion(assistant_response)
+        assistant_emotion_result = await asyncio.to_thread(analyze_emotion, assistant_response)
         assistant_emotion = normalize_emotion(assistant_emotion_result.get("emotion", "calm"))
 
         memory_ingested = False
         memory_error = ""
         if ingest_memory:
             try:
-                _insert_transcript_rows(
+                await asyncio.to_thread(
+                    _insert_transcript_rows,
                     user_id=clean_session,
                     session_id=clean_session,
                     user_text=transcript,
@@ -915,7 +995,11 @@ async def voice_turn(
             "error": "",
         }
         if synthesize_tts:
-            tts_payload = _synthesize_tts_payload(assistant_response, assistant_emotion)
+            tts_payload = await asyncio.to_thread(
+                _synthesize_tts_payload,
+                assistant_response,
+                assistant_emotion,
+            )
             if tts_payload["ok"]:
                 tts_result["enabled"] = True
                 tts_result["mime_type"] = tts_payload["mime_type"]
@@ -955,11 +1039,12 @@ async def voice_turn(
 
 
 @app.get("/admin/api/sessions")
-async def admin_list_sessions(limit: int = 100):
+async def admin_list_sessions(request: Request, limit: int = 100):
     """
     List sessions inferred from mem_l0_buffer.meta_data.session_id.
     """
     try:
+        _require_admin_access(request)
         cap = max(1, min(limit, 300))
         if not _is_supabase_ready():
             return {
@@ -996,16 +1081,19 @@ async def admin_list_sessions(limit: int = 100):
             reverse=True,
         )[:cap]
         return {"ok": True, "sessions": sessions}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/admin/api/sessions/{session_id}/messages")
-async def admin_session_messages(session_id: str, limit: int = 200):
+async def admin_session_messages(request: Request, session_id: str, limit: int = 200):
     """
     Read L0 messages by session.
     """
     try:
+        _require_admin_access(request)
         if not _is_supabase_ready():
             return {
                 "ok": True,
@@ -1033,16 +1121,19 @@ async def admin_session_messages(session_id: str, limit: int = 200):
                 }
             )
         return {"ok": True, "session_id": session_id, "messages": items}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/admin/api/sessions/{session_id}/persona")
-async def admin_session_persona(session_id: str):
+async def admin_session_persona(request: Request, session_id: str):
     """
     Read current persona profile and latest exported file metadata.
     """
     try:
+        _require_admin_access(request)
         if _is_supabase_ready():
             graph = get_graph()
             persona = await graph.get_persona_profile(session_id=session_id)
@@ -1056,17 +1147,22 @@ async def admin_session_persona(session_id: str):
             }
         latest = load_latest_persona_file(session_id)
         return {"ok": True, "session_id": session_id, "persona": persona, "latest_file": latest}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/admin/api/sessions/{session_id}/persona/files")
-async def admin_session_persona_files(session_id: str):
+async def admin_session_persona_files(request: Request, session_id: str):
     """
     List persona export files under state/personas/{session_id}.
     """
     try:
+        _require_admin_access(request)
         return {"ok": True, "session_id": session_id, "files": list_persona_files(session_id)}
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
@@ -1075,6 +1171,12 @@ async def admin_session_persona_files(session_id: str):
 async def get_stats():
     """Get system statistics"""
     try:
+        if not _is_supabase_ready():
+            raise HTTPException(
+                status_code=503,
+                detail="Supabase is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.",
+            )
+
         client = create_client(
             os.getenv("SUPABASE_URL"),
             os.getenv("SUPABASE_SERVICE_ROLE_KEY")
@@ -1102,8 +1204,10 @@ async def get_stats():
             compiled_entities=compiled
         )
 
+    except HTTPException:
+        raise
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=503, detail=f"Stats query failed: {e}")
 
 
 @app.get("/health")
@@ -1129,13 +1233,25 @@ async def health_check():
 
 
 @app.get("/admin", response_class=HTMLResponse)
-async def admin_page():
+async def admin_page(request: Request):
     """Admin memory and persona console."""
+    _require_admin_access(request)
+    token = (request.query_params.get("token") or "").strip()
     try:
         with open("admin.html", "r", encoding="utf-8") as f:
-            return f.read()
+            html = f.read()
     except FileNotFoundError:
-        return "<html><body><h3>admin.html not found</h3></body></html>"
+        html = "<html><body><h3>admin.html not found</h3></body></html>"
+
+    response = HTMLResponse(content=html)
+    if ADMIN_REQUIRE_AUTH and token and ADMIN_API_TOKEN and secrets.compare_digest(token, ADMIN_API_TOKEN):
+        response.set_cookie(
+            key="admin_token",
+            value=token,
+            httponly=True,
+            samesite="lax",
+        )
+    return response
 
 
 @app.get("/", response_class=HTMLResponse)
