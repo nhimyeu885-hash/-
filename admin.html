@@ -1,0 +1,403 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Memo Admin</title>
+  <style>
+    :root {
+      --bg: #f2f5f8;
+      --card: #ffffff;
+      --line: #d8dee6;
+      --ink: #1f2d3d;
+      --muted: #607284;
+      --accent: #0f766e;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      padding: 18px;
+      background:
+        radial-gradient(1000px 500px at -10% -30%, #d8ece9 0%, transparent 60%),
+        radial-gradient(800px 450px at 120% -10%, #d9e9f3 0%, transparent 60%),
+        var(--bg);
+      color: var(--ink);
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      min-height: 100vh;
+    }
+
+    .app {
+      max-width: 1320px;
+      margin: 0 auto;
+      display: grid;
+      gap: 12px;
+    }
+
+    .top {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    input, button {
+      font: inherit;
+    }
+
+    input {
+      border: 1px solid var(--line);
+      border-radius: 9px;
+      padding: 8px 10px;
+      min-width: 100px;
+    }
+
+    button {
+      border: 0;
+      border-radius: 9px;
+      padding: 8px 12px;
+      color: #fff;
+      background: linear-gradient(135deg, #0f766e, #0ea5a7);
+      cursor: pointer;
+    }
+
+    button.ghost {
+      color: var(--ink);
+      background: #eef3f8;
+      border: 1px solid var(--line);
+    }
+
+    .status {
+      margin-left: auto;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: 300px 1fr 420px;
+      gap: 12px;
+      min-height: 74vh;
+    }
+
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 12px;
+      display: grid;
+      grid-template-rows: auto 1fr;
+      gap: 10px;
+      min-height: 0;
+      box-shadow: 0 10px 25px rgba(15, 30, 46, 0.06);
+    }
+
+    .title {
+      margin: 0;
+      font-size: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .list,
+    .content-scroll {
+      overflow: auto;
+      min-height: 0;
+      display: grid;
+      gap: 8px;
+      align-content: start;
+    }
+
+    .item {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 9px;
+      background: #fcfdff;
+      cursor: pointer;
+    }
+
+    .item.active {
+      border-color: #0f766e;
+      background: #eefaf8;
+    }
+
+    .item .sub,
+    .muted {
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.35;
+    }
+
+    .msg {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px 10px;
+      background: #fff;
+    }
+
+    .msg.user {
+      border-left: 4px solid #0ea5e9;
+    }
+
+    .msg.ai {
+      border-left: 4px solid #6366f1;
+    }
+
+    .msg-head {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    pre {
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 0;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    details {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px;
+      background: #fcfdff;
+    }
+
+    @media (max-width: 1180px) {
+      .grid { grid-template-columns: 1fr; }
+      .status { width: 100%; margin-left: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <section class="top">
+      <strong>Memo 后台</strong>
+      <label class="muted">Session Limit</label>
+      <input id="limitInput" type="number" min="1" max="300" value="100" />
+      <button id="refreshBtn">刷新会话</button>
+      <button id="exportBtn" class="ghost">导出当前人格</button>
+      <div class="status" id="status">Ready</div>
+    </section>
+
+    <section class="grid">
+      <article class="card">
+        <h3 class="title">会话列表 <span id="sessionCount" class="muted">0</span></h3>
+        <div id="sessionList" class="list"></div>
+      </article>
+
+      <article class="card">
+        <h3 class="title">会话消息 <span id="messageCount" class="muted">0</span></h3>
+        <div id="messageList" class="content-scroll"></div>
+      </article>
+
+      <article class="card">
+        <h3 class="title">人格与文件 <span id="fileCount" class="muted">0</span></h3>
+        <div id="personaPane" class="content-scroll">
+          <div class="muted">请选择会话。</div>
+        </div>
+      </article>
+    </section>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const sessionListEl = document.getElementById('sessionList');
+    const messageListEl = document.getElementById('messageList');
+    const personaPaneEl = document.getElementById('personaPane');
+    const sessionCountEl = document.getElementById('sessionCount');
+    const messageCountEl = document.getElementById('messageCount');
+    const fileCountEl = document.getElementById('fileCount');
+    const limitInputEl = document.getElementById('limitInput');
+    const refreshBtn = document.getElementById('refreshBtn');
+    const exportBtn = document.getElementById('exportBtn');
+
+    let currentSessionId = '';
+    let sessions = [];
+
+    function setStatus(text) {
+      statusEl.textContent = text;
+    }
+
+    async function parseError(res) {
+      try {
+        const j = await res.json();
+        if (typeof j.detail === 'string') return j.detail;
+        if (typeof j.error === 'string') return j.error;
+        return JSON.stringify(j);
+      } catch {
+        return await res.text();
+      }
+    }
+
+    function formatTime(raw) {
+      if (!raw) return '-';
+      const d = new Date(raw);
+      return Number.isNaN(d.getTime()) ? String(raw) : d.toLocaleString();
+    }
+
+    function renderSessions() {
+      sessionListEl.innerHTML = '';
+      sessionCountEl.textContent = String(sessions.length);
+      if (!sessions.length) {
+        sessionListEl.innerHTML = '<div class="muted">暂无会话数据。</div>';
+        return;
+      }
+
+      for (const item of sessions) {
+        const node = document.createElement('article');
+        node.className = `item ${item.session_id === currentSessionId ? 'active' : ''}`;
+        node.innerHTML = `
+          <div><strong>${item.session_id}</strong></div>
+          <div class="sub">messages: ${item.message_count}</div>
+          <div class="sub">last: ${formatTime(item.last_message_at)}</div>
+          <div class="sub">${item.last_preview || ''}</div>
+        `;
+        node.addEventListener('click', () => openSession(item.session_id));
+        sessionListEl.appendChild(node);
+      }
+    }
+
+    function renderMessages(messages) {
+      messageListEl.innerHTML = '';
+      messageCountEl.textContent = String(messages.length);
+      if (!messages.length) {
+        messageListEl.innerHTML = '<div class="muted">该会话暂无消息。</div>';
+        return;
+      }
+
+      for (const item of messages) {
+        const node = document.createElement('article');
+        node.className = `msg ${item.role || 'user'}`;
+        const emo = item.assistant_emotion || item.user_emotion || item.emotion || '';
+        node.innerHTML = `
+          <div class="msg-head">
+            <span>role: ${item.role}</span>
+            <span>source: ${item.source || '-'}</span>
+            <span>modality: ${item.modality || '-'}</span>
+            <span>emotion: ${emo || '-'}</span>
+            <span>${formatTime(item.created_at)}</span>
+          </div>
+          <pre>${String(item.content || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</pre>
+        `;
+        messageListEl.appendChild(node);
+      }
+      messageListEl.scrollTop = messageListEl.scrollHeight;
+    }
+
+    function renderPersona(payload, files) {
+      fileCountEl.textContent = String(files.length || 0);
+      const profile = payload?.persona?.profile || {};
+      const items = payload?.persona?.items || [];
+      const latest = payload?.latest_file?.data || null;
+
+      personaPaneEl.innerHTML = `
+        <details open>
+          <summary><strong>当前画像（DB）</strong></summary>
+          <pre>${JSON.stringify(profile, null, 2)}</pre>
+        </details>
+        <details>
+          <summary><strong>画像条目（DB） ${items.length}</strong></summary>
+          <pre>${JSON.stringify(items, null, 2)}</pre>
+        </details>
+        <details ${latest ? 'open' : ''}>
+          <summary><strong>latest.json</strong></summary>
+          <pre>${latest ? JSON.stringify(latest, null, 2) : '暂无 latest.json'}</pre>
+        </details>
+        <details open>
+          <summary><strong>文件列表</strong></summary>
+          <pre>${files.length ? JSON.stringify(files, null, 2) : '暂无导出文件'}</pre>
+        </details>
+      `;
+    }
+
+    async function loadSessions() {
+      try {
+        setStatus('Loading sessions...');
+        const limit = Math.min(300, Math.max(1, Number(limitInputEl.value || 100)));
+        const res = await fetch(`/admin/api/sessions?limit=${limit}`);
+        if (!res.ok) throw new Error(await parseError(res));
+
+        const json = await res.json();
+        sessions = Array.isArray(json.sessions) ? json.sessions : [];
+        renderSessions();
+        setStatus('Sessions loaded');
+
+        if (!currentSessionId && sessions.length) {
+          await openSession(sessions[0].session_id);
+        }
+      } catch (err) {
+        setStatus(`Load sessions failed: ${err.message || err}`);
+      }
+    }
+
+    async function openSession(sessionId) {
+      currentSessionId = sessionId;
+      renderSessions();
+      await Promise.all([loadMessages(sessionId), loadPersona(sessionId)]);
+    }
+
+    async function loadMessages(sessionId) {
+      try {
+        setStatus(`Loading messages: ${sessionId}`);
+        const res = await fetch(`/admin/api/sessions/${encodeURIComponent(sessionId)}/messages?limit=200`);
+        if (!res.ok) throw new Error(await parseError(res));
+        const json = await res.json();
+        renderMessages(Array.isArray(json.messages) ? json.messages : []);
+        setStatus(`Session loaded: ${sessionId}`);
+      } catch (err) {
+        setStatus(`Load messages failed: ${err.message || err}`);
+      }
+    }
+
+    async function loadPersona(sessionId) {
+      try {
+        const [personaRes, filesRes] = await Promise.all([
+          fetch(`/admin/api/sessions/${encodeURIComponent(sessionId)}/persona`),
+          fetch(`/admin/api/sessions/${encodeURIComponent(sessionId)}/persona/files`)
+        ]);
+
+        if (!personaRes.ok) throw new Error(await parseError(personaRes));
+        if (!filesRes.ok) throw new Error(await parseError(filesRes));
+
+        const personaJson = await personaRes.json();
+        const filesJson = await filesRes.json();
+        renderPersona(personaJson, Array.isArray(filesJson.files) ? filesJson.files : []);
+      } catch (err) {
+        personaPaneEl.innerHTML = `<div class="muted">Load persona failed: ${err.message || err}</div>`;
+      }
+    }
+
+    async function exportPersona() {
+      if (!currentSessionId) {
+        setStatus('请先选择会话。');
+        return;
+      }
+      try {
+        setStatus('Exporting persona...');
+        const res = await fetch(`/persona/${encodeURIComponent(currentSessionId)}/export`, { method: 'POST' });
+        if (!res.ok) throw new Error(await parseError(res));
+        await loadPersona(currentSessionId);
+        setStatus('Persona exported');
+      } catch (err) {
+        setStatus(`Export failed: ${err.message || err}`);
+      }
+    }
+
+    refreshBtn.addEventListener('click', loadSessions);
+    exportBtn.addEventListener('click', exportPersona);
+
+    loadSessions();
+  </script>
+</body>
+</html>

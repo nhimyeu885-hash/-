@@ -1,0 +1,473 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Memo Main Voice Chat</title>
+  <style>
+    :root {
+      --bg: #eef3f7;
+      --card: #ffffff;
+      --ink: #142230;
+      --muted: #5b6979;
+      --line: #d6dde5;
+      --accent: #0e7490;
+      --accent-2: #0f766e;
+      --user: #0ea5e9;
+      --assistant: #1f2937;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background:
+        radial-gradient(1200px 500px at 10% -20%, #c8e6ef 0%, transparent 60%),
+        radial-gradient(900px 500px at 110% 10%, #d4ece8 0%, transparent 60%),
+        var(--bg);
+      color: var(--ink);
+      min-height: 100vh;
+      padding: 20px;
+    }
+
+    .app {
+      max-width: 1080px;
+      margin: 0 auto;
+      display: grid;
+      gap: 14px;
+    }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 14px;
+      box-shadow: 0 10px 25px rgba(15, 35, 53, 0.06);
+    }
+
+    .top {
+      display: grid;
+      gap: 10px;
+      grid-template-columns: 1fr 220px;
+      align-items: end;
+    }
+
+    .field {
+      display: grid;
+      gap: 6px;
+    }
+
+    label {
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    input,
+    button,
+    textarea {
+      font: inherit;
+    }
+
+    input[type="text"] {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      outline: none;
+    }
+
+    input[type="text"]:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(14, 116, 144, 0.15);
+    }
+
+    .status {
+      min-height: 42px;
+      border-radius: 10px;
+      border: 1px dashed var(--line);
+      padding: 8px 10px;
+      color: var(--muted);
+      font-size: 13px;
+      display: flex;
+      align-items: center;
+    }
+
+    .messages {
+      height: 56vh;
+      overflow: auto;
+      padding: 6px;
+      display: grid;
+      gap: 10px;
+    }
+
+    .msg {
+      max-width: 84%;
+      border-radius: 12px;
+      padding: 10px 12px;
+      line-height: 1.45;
+      box-shadow: 0 6px 16px rgba(15, 35, 53, 0.08);
+      position: relative;
+    }
+
+    .msg.user {
+      justify-self: end;
+      background: var(--user);
+      color: #fff;
+    }
+
+    .msg.assistant {
+      justify-self: start;
+      background: #f6f8fb;
+      color: var(--assistant);
+      border: 1px solid #e1e6ec;
+    }
+
+    .meta {
+      margin-top: 6px;
+      font-size: 12px;
+      opacity: 0.85;
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .tag {
+      border-radius: 999px;
+      padding: 2px 8px;
+      background: rgba(15, 118, 110, 0.12);
+      color: #0f766e;
+      font-size: 11px;
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: 1fr auto auto;
+      gap: 10px;
+      align-items: end;
+    }
+
+    textarea {
+      width: 100%;
+      min-height: 52px;
+      max-height: 120px;
+      resize: vertical;
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      outline: none;
+    }
+
+    textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(14, 116, 144, 0.15);
+    }
+
+    .btn {
+      border: 0;
+      border-radius: 10px;
+      padding: 10px 14px;
+      color: #fff;
+      cursor: pointer;
+      min-width: 110px;
+      transition: 0.16s ease;
+    }
+
+    .btn.send {
+      background: linear-gradient(135deg, var(--accent), #0ea5a7);
+    }
+
+    .btn.voice {
+      background: linear-gradient(135deg, #0f766e, #16a34a);
+      user-select: none;
+      touch-action: manipulation;
+    }
+
+    .btn:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .btn.voice.recording {
+      background: linear-gradient(135deg, #b91c1c, #dc2626);
+      box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.15);
+    }
+
+    .empty {
+      color: var(--muted);
+      border: 1px dashed var(--line);
+      border-radius: 12px;
+      padding: 18px;
+      text-align: center;
+    }
+
+    @media (max-width: 900px) {
+      .top {
+        grid-template-columns: 1fr;
+      }
+
+      .controls {
+        grid-template-columns: 1fr;
+      }
+
+      .btn {
+        width: 100%;
+      }
+
+      .msg {
+        max-width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <section class="panel top">
+      <div class="field">
+        <label for="sessionId">Session ID (人格主体)</label>
+        <input id="sessionId" type="text" placeholder="session id" />
+      </div>
+      <div class="status" id="status">Ready</div>
+    </section>
+
+    <section class="panel">
+      <div class="messages" id="messages">
+        <div class="empty">开始对话：输入文本发送，或按住语音键说话。</div>
+      </div>
+    </section>
+
+    <section class="panel controls">
+      <div class="field">
+        <label for="textInput">文本输入（保留兜底）</label>
+        <textarea id="textInput" placeholder="输入文字，回车发送（Shift+Enter 换行）"></textarea>
+      </div>
+      <button id="sendBtn" class="btn send">发送文本</button>
+      <button id="voiceBtn" class="btn voice">按住说话</button>
+    </section>
+  </div>
+
+  <script>
+    const statusEl = document.getElementById('status');
+    const messagesEl = document.getElementById('messages');
+    const sessionIdEl = document.getElementById('sessionId');
+    const textInputEl = document.getElementById('textInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const voiceBtn = document.getElementById('voiceBtn');
+
+    const defaultSessionId = `web-${Math.random().toString(36).slice(2, 10)}`;
+    sessionIdEl.value = defaultSessionId;
+
+    let mediaRecorder = null;
+    let mediaStream = null;
+    let recordingChunks = [];
+    let isRecording = false;
+    let busy = false;
+
+    const EMOTION_COLORS = {
+      calm: '#0ea5a7',
+      joy: '#f59e0b',
+      warm: '#ef4444',
+      serious: '#334155',
+      sad: '#6366f1',
+      angry: '#dc2626',
+      surprised: '#06b6d4',
+      neutral: '#64748b'
+    };
+
+    function setStatus(text) {
+      statusEl.textContent = text;
+    }
+
+    function ensureSessionId() {
+      const value = sessionIdEl.value.trim();
+      if (!value) {
+        throw new Error('session_id 不能为空');
+      }
+      return value;
+    }
+
+    function formatTime() {
+      return new Date().toLocaleTimeString();
+    }
+
+    function addMessage(role, text, emotion = '') {
+      const empty = messagesEl.querySelector('.empty');
+      if (empty) empty.remove();
+
+      const node = document.createElement('article');
+      node.className = `msg ${role}`;
+
+      const safeText = (text || '').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br/>');
+      const meta = document.createElement('div');
+      meta.className = 'meta';
+      meta.innerHTML = `<span>${role}</span><span>${formatTime()}</span>${emotion ? `<span class="tag" style="background:${(EMOTION_COLORS[emotion] || '#0f766e')}22;color:${EMOTION_COLORS[emotion] || '#0f766e'}">emotion: ${emotion}</span>` : ''}`;
+
+      const body = document.createElement('div');
+      body.innerHTML = safeText;
+
+      node.appendChild(body);
+      node.appendChild(meta);
+
+      messagesEl.appendChild(node);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    async function playAudioFromBase64(mimeType, base64Data) {
+      if (!mimeType || !base64Data) return;
+      const audio = new Audio(`data:${mimeType};base64,${base64Data}`);
+      await audio.play().catch(() => undefined);
+    }
+
+    async function parseError(res) {
+      try {
+        const j = await res.json();
+        if (typeof j.detail === 'string') return j.detail;
+        if (typeof j.error === 'string') return j.error;
+        return JSON.stringify(j);
+      } catch {
+        return await res.text();
+      }
+    }
+
+    async function submitTurn({ text = '', audioBlob = null } = {}) {
+      if (busy) return;
+      busy = true;
+      sendBtn.disabled = true;
+      voiceBtn.disabled = true;
+
+      try {
+        const sessionId = ensureSessionId();
+        const form = new FormData();
+        form.append('session_id', sessionId);
+        form.append('ingest_memory', 'true');
+        form.append('synthesize_tts', 'true');
+
+        if (audioBlob) {
+          form.append('audio', new File([audioBlob], `voice-${Date.now()}.webm`, { type: audioBlob.type || 'audio/webm' }));
+          setStatus('Uploading audio and processing...');
+        } else {
+          const cleanText = (text || '').trim();
+          if (!cleanText) {
+            setStatus('请输入文本，或使用语音。');
+            return;
+          }
+          form.append('text', cleanText);
+          setStatus('Processing text turn...');
+        }
+
+        const res = await fetch('/api/v1/voice/turn', {
+          method: 'POST',
+          body: form
+        });
+
+        if (!res.ok) {
+          throw new Error(await parseError(res));
+        }
+
+        const data = await res.json();
+        const userText = data?.input?.transcript || text;
+        const userEmotion = data?.emotion?.user || '';
+        const assistantText = data?.assistant?.response || '';
+        const assistantEmotion = data?.assistant?.emotion || '';
+
+        if (userText) addMessage('user', userText, userEmotion);
+        if (assistantText) addMessage('assistant', assistantText, assistantEmotion);
+
+        if (data?.tts?.enabled && data?.tts?.audio_base64) {
+          await playAudioFromBase64(data.tts.mime_type, data.tts.audio_base64);
+          setStatus(`Done (${data.assistant.intent})`);
+        } else if (data?.tts?.error) {
+          setStatus(`Done, TTS unavailable: ${data.tts.error}`);
+        } else {
+          setStatus(`Done (${data.assistant.intent})`);
+        }
+      } catch (err) {
+        setStatus(`Error: ${err.message || err}`);
+      } finally {
+        busy = false;
+        sendBtn.disabled = false;
+        voiceBtn.disabled = false;
+      }
+    }
+
+    async function startRecording() {
+      if (busy || isRecording) return;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setStatus('当前浏览器不支持录音，请使用文本输入。');
+        return;
+      }
+
+      try {
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        recordingChunks = [];
+        mediaRecorder = new MediaRecorder(mediaStream);
+
+        mediaRecorder.ondataavailable = (event) => {
+          if (event.data && event.data.size > 0) recordingChunks.push(event.data);
+        };
+
+        mediaRecorder.onstop = async () => {
+          const blob = new Blob(recordingChunks, { type: mediaRecorder.mimeType || 'audio/webm' });
+          mediaStream.getTracks().forEach((track) => track.stop());
+          mediaStream = null;
+          recordingChunks = [];
+
+          if (blob.size < 2000) {
+            setStatus('录音太短，请重试。');
+            return;
+          }
+
+          await submitTurn({ audioBlob: blob });
+        };
+
+        mediaRecorder.start();
+        isRecording = true;
+        voiceBtn.classList.add('recording');
+        voiceBtn.textContent = '松开发送';
+        setStatus('Recording... release to send');
+      } catch (err) {
+        setStatus(`录音启动失败: ${err.message || err}`);
+      }
+    }
+
+    function stopRecording() {
+      if (!isRecording || !mediaRecorder) return;
+      isRecording = false;
+      voiceBtn.classList.remove('recording');
+      voiceBtn.textContent = '按住说话';
+      setStatus('Processing audio...');
+      mediaRecorder.stop();
+    }
+
+    sendBtn.addEventListener('click', async () => {
+      const value = textInputEl.value;
+      textInputEl.value = '';
+      await submitTurn({ text: value });
+    });
+
+    textInputEl.addEventListener('keydown', async (event) => {
+      if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        const value = textInputEl.value;
+        textInputEl.value = '';
+        await submitTurn({ text: value });
+      }
+    });
+
+    voiceBtn.addEventListener('mousedown', startRecording);
+    voiceBtn.addEventListener('mouseup', stopRecording);
+    voiceBtn.addEventListener('mouseleave', stopRecording);
+    voiceBtn.addEventListener('touchstart', (e) => {
+      e.preventDefault();
+      startRecording();
+    });
+    voiceBtn.addEventListener('touchend', (e) => {
+      e.preventDefault();
+      stopRecording();
+    });
+  </script>
+</body>
+</html>
